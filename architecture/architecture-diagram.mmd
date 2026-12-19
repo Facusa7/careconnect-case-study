@@ -1,0 +1,38 @@
+%% CareConnect target architecture, month 18. Solid = synchronous call. Dotted = asynchronous. Thick = private network link.
+%% Kinds of service are named in each box; AWS names are examples only.
+flowchart TB
+  APP[Web and mobile apps] --> EDGE
+  INS[Insurer app] --> EDGE
+
+  subgraph CLOUD[Public cloud: one EU region, three zones. Services and adapters run on managed containers, e.g. ECS Fargate]
+    EDGE[Edge: CDN, WAF, API gateway, rate limits<br/>BFF for our apps, partner API with insurer quota<br/>managed, e.g. CloudFront, WAF, API Gateway]
+
+    EDGE --> AVAIL[Availability<br/>slot search from cache<br/>refresh calls Directory API]
+    EDGE --> BOOK[Booking<br/>create, change, cancel]
+    EDGE --> DIR[Directory<br/>patients, practices]
+    EDGE --> ONB[Onboarding<br/>registrations]
+
+    AVAIL --> SLOTS[(Slot cache, indicative<br/>managed in-memory store<br/>e.g. ElastiCache)]
+    BOOK --> BOOKDB[(Booking DB<br/>+ read copy of patient and practice<br/>managed relational, e.g. RDS PostgreSQL)]
+    DIR --> DIRDB[(Directory DB<br/>system of record<br/>managed relational)]
+    ONB --> ONBDB[(Onboarding DB<br/>managed relational)]
+
+    BOOK --> ADAPT[Six vendor adapters<br/>call budget per practice<br/>circuit breaker per vendor]
+    ADAPT -.->|slot refresh| AVAIL
+    AVAIL -->|practice config| DIR
+
+    BUS{{Event bus, the existing managed one<br/>services publish through an outbox}}
+    BOOKDB -.-> BUS
+    DIRDB -.-> BUS
+    ONBDB -.-> BUS
+    BUS -.-> AUD[Audit writer<br/>function, e.g. Lambda] --> AUDIT[(Audit store, 5 years<br/>object storage with write-once lock<br/>e.g. S3 Object Lock)]
+    BUS -.-> NOTIF[Notification sender<br/>function, e.g. Lambda]
+    BUS -.->|directory events| BOOK
+    BUS -.->|approved registrations| DIR
+    BUS -.->|booking events| AVAIL
+  end
+
+  ADAPT --> PIS[(Practice systems, six vendors<br/>AUTHORITATIVE for appointments<br/>max 5 calls/s per practice)]
+  DC[Data centre: legacy monolith<br/>no traffic, read-only archive<br/>until contract ends, month 24<br/>private link for archive only]
+  LEGEND[Solid line: synchronous call<br/>Dotted line: asynchronous event<br/>Thick line: private network link]
+  CLOUD === DC
